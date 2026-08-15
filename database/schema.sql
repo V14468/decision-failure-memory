@@ -1,7 +1,6 @@
--- ============================================
 -- Decision / Failure Memory
 -- Initial relational schema
--- ============================================
+
 
 CREATE TABLE IF NOT EXISTS projects (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,3 +57,11 @@ CREATE TABLE IF NOT EXISTS proposals (
 
     matched_decision_id UUID REFERENCES decisions(id)
 );
+
+-- Vector memory
+
+ALTER TABLE decisions
+ADD COLUMN IF NOT EXISTS reason_embedding VECTOR(1024);
+
+ALTER TABLE proposals
+ADD COLUMN IF NOT EXISTS embedding VECTOR(1024);
