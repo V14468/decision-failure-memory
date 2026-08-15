@@ -1,13 +1,19 @@
+require("dotenv").config();
+
 const {
     generateDevelopmentEmbedding,
 } = require("./embeddingService");
+
+const SIMILARITY_THRESHOLD = Number(
+    process.env.SIMILARITY_THRESHOLD || 0.80
+);
 
 async function createProposalMatch(client, {
     projectId,
     text,
     proposedBy,
 }) {
-    // 1. Generate embedding for the new proposal
+    // 1. Generate embedding for the proposal
     const embedding = generateDevelopmentEmbedding(text);
 
     // 2. Store the proposal
@@ -33,7 +39,7 @@ async function createProposalMatch(client, {
 
     const proposalId = proposalResult.rows[0].id;
 
-    // 3. Search previous abandoned decisions
+    // 3. Find the closest abandoned decision
     const matchResult = await client.query(
         `
         SELECT
@@ -51,27 +57,76 @@ async function createProposalMatch(client, {
         [JSON.stringify(embedding)]
     );
 
-    let matchedDecision = null;
-
-    if (matchResult.rows.length > 0) {
-        matchedDecision = matchResult.rows[0];
-
-        await client.query(
-            `
-            UPDATE proposals
-            SET matched_decision_id = $1
-            WHERE id = $2;
-            `,
-            [
-                matchedDecision.id,
-                proposalId,
-            ]
-        );
+    // 4. No previous decision exists
+    if (matchResult.rows.length === 0) {
+        return {
+            proposalId,
+            matched: false,
+            match: null,
+        };
     }
 
+    const candidate = matchResult.rows[0];
+    const similarity = Number(candidate.similarity);
+
+    // 5. Candidate is not similar enough
+    if (similarity < SIMILARITY_THRESHOLD) {
+        return {
+            proposalId,
+            matched: false,
+            match: null,
+        };
+    }
+
+    // 6. Find the constraint associated with the decision
+    const constraintResult = await client.query(
+        `
+        SELECT
+            id,
+            description,
+            status,
+            suggested_status,
+            suggested_reason
+        FROM constraints
+        WHERE decision_id = $1
+        ORDER BY last_updated_at DESC
+        LIMIT 1;
+        `,
+        [candidate.id]
+    );
+
+    const constraint =
+        constraintResult.rows.length > 0
+            ? constraintResult.rows[0]
+            : null;
+
+    // 7. Link the proposal to the matched decision
+    await client.query(
+        `
+        UPDATE proposals
+        SET matched_decision_id = $1
+        WHERE id = $2;
+        `,
+        [
+            candidate.id,
+            proposalId,
+        ]
+    );
+
+    // 8. Return complete memory context
     return {
         proposalId,
-        matchedDecision,
+        matched: true,
+        match: {
+            similarity,
+            decision: {
+                id: candidate.id,
+                title: candidate.title,
+                description: candidate.description,
+                reason: candidate.reason_text,
+                constraint,
+            },
+        },
     };
 }
 
